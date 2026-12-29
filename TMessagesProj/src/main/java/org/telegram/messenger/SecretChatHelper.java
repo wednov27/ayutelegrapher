@@ -1352,10 +1352,11 @@ public class SecretChatHelper extends BaseController {
     }
 
     private void resendMessages(int startSeq, int endSeq, TLRPC.EncryptedChat encryptedChat) {
-        if (encryptedChat == null || endSeq - startSeq < 0) {
+        // the range comes from the other side of the chat: compare in long, ints overflow near MAX_VALUE
+        if (encryptedChat == null || startSeq < 0 || endSeq < startSeq || endSeq == Integer.MAX_VALUE) {
             return;
         }
-        if (endSeq - startSeq > 10000) {
+        if ((long) endSeq - startSeq > 10000) {
             return;
         }
         getMessagesStorage().getStorageQueue().postRunnable(() -> {
@@ -1363,6 +1364,9 @@ public class SecretChatHelper extends BaseController {
                 int sSeq = startSeq;
                 if (encryptedChat.admin_id == getUserConfig().getClientUserId() && sSeq % 2 == 0) {
                     sSeq++;
+                }
+                if (sSeq > endSeq) {
+                    return;
                 }
 
                 SQLiteCursor cursor = getMessagesStorage().getDatabase().queryFinalized(String.format(Locale.US, "SELECT uid FROM requested_holes WHERE uid = %d AND ((seq_out_start >= %d AND %d <= seq_out_end) OR (seq_out_start >= %d AND %d <= seq_out_end))", encryptedChat.id, sSeq, sSeq, endSeq, endSeq));
@@ -1375,8 +1379,8 @@ public class SecretChatHelper extends BaseController {
                 long dialog_id = DialogObject.makeEncryptedDialogId(encryptedChat.id);
                 SparseArray<TLRPC.Message> messagesToResend = new SparseArray<>();
                 ArrayList<TLRPC.Message> messages = new ArrayList<>();
-                for (int a = sSeq; a <= endSeq; a += 2) {
-                    messagesToResend.put(a, null);
+                for (long a = sSeq; a <= endSeq; a += 2) {
+                    messagesToResend.put((int) a, null);
                 }
 //                cursor = getMessagesStorage().getDatabase().queryFinalized(String.format(Locale.US, "SELECT m.data, r.random_id, s.seq_in, s.seq_out, m.ttl, s.mid FROM messages_seq as s LEFT JOIN randoms_v2 as r ON r.mid = s.mid LEFT JOIN messages_v2 as m ON m.mid = s.mid WHERE m.uid = %d AND m.out = 1 AND s.seq_out >= %d AND s.seq_out <= %d ORDER BY seq_out ASC", dialog_id, sSeq, endSeq));
                 cursor = getMessagesStorage().getDatabase().queryFinalized(String.format(Locale.US, "SELECT m.data, r.random_id, s.seq_in, s.seq_out, m.ttl, s.mid, tmd.isdel FROM messages_seq as s LEFT JOIN randoms_v2 as r ON r.mid = s.mid LEFT JOIN messages_v2 as m ON m.mid = s.mid LEFT JOIN telegraher_message_deletions as tmd ON tmd.mid=m.mid AND tmd.uid=m.uid WHERE m.uid = %d AND m.out = 1 AND s.seq_out >= %d AND s.seq_out <= %d ORDER BY seq_out ASC", dialog_id, sSeq, endSeq));
